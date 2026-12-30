@@ -223,7 +223,6 @@ select{font:14px Tahoma;padding:6px;border-radius:6px}
   <div id="tabs"></div>
   <div id="panel" class="hidden"><button class="close" id="pclose">✕ رجوع</button><div id="page"></div></div>
   <div id="dock">
-    <label>الشخصية<select id="s-char"></select></label>
     <label>الطور<select id="s-mode"></select></label>
     <label>المستوى<select id="s-diff"></select></label>
     <label>الخريطة<select id="s-map"></select></label>
@@ -751,9 +750,10 @@ async function goOnline(){
  presence.on('connection',c=>c.on('data',m=>{
   if(!m)return;
   if(m.t==='ping')tx(c,{t:'pong',name:myName(),country:PROF.country,level:levelNo()});
-  else if(m.t==='invite'&&/^\d{10}$/.test(m.id)&&PROF.friends.some(f=>f.id===m.id))showInvite(m);
+  else if(m.t==='invite'&&/^\d{10}$/.test(m.id)){tx(c,{t:'got'});showInvite(m);}
  }));
  presence.on('error',()=>{});
+ presence.on('disconnected',()=>{if(presence&&!presence.destroyed)presence.reconnect();});
  ping=setInterval(()=>{if(!playing)PROF.friends.forEach(checkFriend);},15000);
  PROF.friends.forEach(checkFriend);drawFriends();
 }
@@ -775,9 +775,11 @@ async function invite(f){
  if(!presence)return $('result').textContent='الأونلاين مش متاح هنا.';
  try{
   if(PROF.mode==='solo'){PROF.mode='squad';keep();drawMenu();}
-   if(!net.host||net.on){netLeave();if(!await hostRoom(PRE+'p-'+PROF.id,false))return;}
-  const c=presence.connect(fid(f.id));c.on('open',()=>{tx(c,{t:'invite',id:PROF.id,name:myName(),room:net.room,mode:PROF.mode});setTimeout(()=>c.close(),1500);});
-  $('result').textContent='بعتنا الدعوة. لما يدخل دوس «ابدأ».';
+   if(!net.host||net.on){netLeave();if(!await hostRoom(PRE+'p-'+PROF.id+'-'+Math.floor(Math.random()*1e6),false))return;}
+  $('result').textContent='بنبعت الدعوة…';let got=false;
+  const c=presence.connect(fid(f.id));c.on('open',()=>tx(c,{t:'invite',id:PROF.id,name:myName(),room:net.room,mode:PROF.mode}));
+  c.on('data',m=>{if(m&&m.t==='got'){got=true;$('result').textContent='الدعوة وصلت. لما يدخل دوس «ابدأ».';c.close();}});
+  setTimeout(()=>{if(!got){c.close();$('result').textContent='الدعوة ما وصلتش. خلي صاحبك يفتح اللعبة ويفضل في اللوبي، وجرّب تاني.';}},8000);
  }catch(e){netLeave();$('result').textContent='ما قدرناش نعمل أوضة. جرّب تاني.';}
 }
 function showInvite(m){
@@ -1436,11 +1438,11 @@ function drawCard(){
 function drawMenu(note){
  $('wallet').textContent=`🪙 ${PROF.coins}   💎 ${PROF.gems}`;
  drawCard();drawFriends();
- $('s-char').innerHTML=opts(CHARS.map((c,i)=>[String(i),c[0]]),String(PROF.char|0));$('s-mode').innerHTML=opts(MODES,PROF.mode);$('s-map').innerHTML=opts(MAPS,PROF.map);$('s-diff').innerHTML=opts([['0.55','سهل'],['1','عادي'],['1.6','صعب']],PROF.diff);
+ $('s-mode').innerHTML=opts(MODES,PROF.mode);$('s-map').innerHTML=opts(MAPS,PROF.map);$('s-diff').innerHTML=opts([['0.55','سهل'],['1','عادي'],['1.6','صعب']],PROF.diff);
  $('tabs').innerHTML=[['store','المخزون','🎒'],['box','الصناديق','📦'],['mis','المهام','📋'],['me','ملفي','👤']].map(([v,n,e])=>'<button data-tab="'+v+'" class="'+(tab===v?'on':'')+'"><em>'+e+'</em>'+n+'</button>').join('');
  $('panel').classList.toggle('hidden',tab==='play');
  let h='';
- if(tab==='store')h='هدومك<div class="chips">'+OUTFITS.map(([n,c],i)=>'<button data-set="outfit:'+i+'" class="'+(PROF.outfit===i?'on':'')+'"'+(PROF.owned.includes(i)?'':' disabled style="opacity:.35"')+'><i style="background:'+hex(c)+'"></i>'+n+(PROF.owned.includes(i)?'':' 🔒')+'</button>').join('')+'</div>'
+ if(tab==='store')h='الشخصيات<div class="chips">'+CHARS.map((c,i)=>'<button data-set="char:'+i+'" class="'+((PROF.char|0)===i?'on':'')+'">'+(c[1]?'👧 ':'👦 ')+c[0]+'</button>').join('')+'</div>هدومك<div class="chips">'+OUTFITS.map(([n,c],i)=>'<button data-set="outfit:'+i+'" class="'+(PROF.outfit===i?'on':'')+'"'+(PROF.owned.includes(i)?'':' disabled style="opacity:.35"')+'><i style="background:'+hex(c)+'"></i>'+n+(PROF.owned.includes(i)?'':' 🔒')+'</button>').join('')+'</div>'
   +'سلاح TDM الأول'+chips(Object.keys(GUNS).map(k=>[k,GUNS[k].n]),PROF.load[0],'g0')+'سلاح TDM التاني'+chips(Object.keys(GUNS).map(k=>[k,GUNS[k].n]),PROF.load[1],'g1');
  if(tab==='me')h='<p>اسمك: <input id="pname" maxlength="14" placeholder="اكتب اسمك"></p><p>البلد: <select id="pcountry" style="width:auto">'+countries(PROF.country)+'</select></p><p>ID: <b style="user-select:text;-webkit-user-select:text">'+PROF.id+'</b></p>'
   +'<p>مستوى '+levelNo()+' — خبرة '+PROF.xp%500+' / 500</p><p>ماتشات: '+PROF.stats.matches+' — فوز: '+PROF.stats.wins+'<br>قتل: '+PROF.stats.kills+' — هيدشوت: '+PROF.stats.head+'</p>'
@@ -1472,7 +1474,7 @@ $('page').addEventListener('click',e=>{const b=e.target.closest('[data-set],[dat
  if(b.dataset.box!==undefined)return openBox(+b.dataset.box);
  if(b.dataset.claim){const m=MISSIONS.find(m=>m[0]===b.dataset.claim);if(m&&!PROF.claimed.includes(m[0])&&PROF.stats[m[2]]>=m[3]){PROF.claimed.push(m[0]);PROF.coins+=m[4];PROF.gems+=m[5];keep();beep(880,.3,.2);}return drawMenu();}
  const [k,v]=b.dataset.set.split(':');
- if(k==='outfit'){PROF.outfit=+v;outfit=OUTFITS[+v][1];makeHero();}else if(k==='g0')PROF.load[0]=v;else if(k==='g1')PROF.load[1]=v;
+ if(k==='char'){PROF.char=+v;makeHero();}else if(k==='outfit'){PROF.outfit=+v;outfit=OUTFITS[+v][1];makeHero();}else if(k==='g0')PROF.load[0]=v;else if(k==='g1')PROF.load[1]=v;
  keep();const top=$('page').scrollTop;drawMenu();$('page').scrollTop=top;});
 
 function startMatch(seed){
@@ -1483,7 +1485,6 @@ function startMatch(seed){
 }
 $('play').onclick=()=>{if(net.room&&!net.host&&!net.on)return $('result').textContent='استنى صاحب الأوضة يبدأ';if(net.room&&net.host&&!net.on&&net.members.length>0)return hostStart();if(PROF.auto)return matchmake();netLeave();startMatch();};
 const autoLabel=()=>{$('auto').textContent='⚡ تطابق تلقائي: '+(PROF.auto?'شغال':'مقفول');$('auto').style.opacity=PROF.auto?1:.55;};
-$('s-char').onchange=e=>{PROF.char=+e.target.value;keep();makeHero();};
 let quitAt=0;
 $('quit').onclick=()=>{const b=$('quit');if(Date.now()-quitAt>3000){quitAt=Date.now();b.textContent='أكيد؟ دوس تاني';setTimeout(()=>b.textContent='خروج',3000);return;}
  quitAt=0;b.textContent='خروج';S.over=true;S.fire=false;playing=false;netLeave();if(document.pointerLockElement)document.exitPointerLock();tab='play';drawMenu();$('menu').classList.remove('hidden');$('hud').classList.add('hidden');$('touch').classList.add('hidden');};
