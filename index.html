@@ -1228,7 +1228,7 @@ const ubLeft=()=>Math.max(0,(PROF.ubTotal||0)-(PROF.ubSpent||0));
 const ubReady=()=>!!(fb&&user&&fb.firestore&&PROF.uid===user.uid);
 let ubAt=0;
 function refreshUB(){if(!ubReady()||Date.now()-ubAt<5000)return;ubAt=Date.now();
- fb.firestore().collection('ubgrants').doc(user.uid).get().then(d=>{const t=d.exists?num(d.data().total):0;if(t!==PROF.ubTotal){PROF.ubTotal=t;keep();if(tab==='box')drawMenu();}}).catch(()=>{});}
+ fb.firestore().collection('ubgrants').doc(user.uid).get().then(d=>{const t=d.exists?num(Math.floor(Number(d.data().total))):0;if(t!==PROF.ubTotal){PROF.ubTotal=t;keep();if(tab==='box')drawMenu();}}).catch(()=>{});}
 const ubInfo=()=>'<div class="ubbar"><b>💠 رصيدك: '+ubLeft()+' UB</b><br><small>'+(ubReady()?'للشحن بفلوس: ابعت لخدمة العملاء إيميلك «<span style="user-select:text">'+clean(PROF.email,60)+'</span>» على ebrahimazab60@gmail.com':'ادخل بحساب جوجل من «ملفي» عشان تشحن وتستخدم UB')+'</small></div>';
 const crateHTML=()=>(refreshUB(),ubInfo())+'<div class="crates">'+CRATES.map(c=>{const left=c.type?c.type.reduce((n,t)=>n+lockedOf(t,c.ub).length,0):null;
  const b=(cur,ic)=>c[cur]?'<button class="buy" data-box="'+c.id+'.'+cur+'"'+((cur==='ub'?ubLeft():PROF[cur])<c[cur]||crateEmpty(c)?' disabled':'')+'>'+ic+' '+c[cur]+'</button>':'';
