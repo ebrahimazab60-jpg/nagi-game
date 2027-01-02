@@ -107,6 +107,14 @@ body.vicon #emobox,body.vicon #voice,body.vicon #chatlog{display:none!important}
 #vic .conf i{position:absolute;top:-16px;width:8px;height:14px;animation:fall 2.6s linear infinite}
 @keyframes fall{to{transform:translateY(110vh) rotate(540deg)}}
 </style>
+<style>
+#opensettings{display:none!important}
+#short{position:absolute;left:10px;top:52px;display:flex;gap:8px;direction:rtl}
+#short.hidden{display:none!important}
+#short button{position:relative;width:66px;height:62px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:bold 12px Tahoma;color:#fff;background:linear-gradient(#1d2833dd,#0a0f14ee);border:1px solid #ffc23388;border-radius:8px;cursor:pointer}
+#short button em{font-style:normal;font-size:26px;line-height:34px}
+#short button s{position:absolute;top:5px;right:8px;width:9px;height:9px;border-radius:50%;background:#ff3b30}
+</style>
 </head>
 <body>
 <style>
@@ -363,6 +371,7 @@ select{font:14px Tahoma;padding:6px;border-radius:6px}
   <div id="result"></div>
   <div id="side"><div id="pcard"></div><div id="friends"></div></div>
   <div id="tabs"></div>
+  <div id="short"></div>
   <div id="panel" class="hidden"><button class="close" id="pclose">✕ رجوع</button><div id="page"></div></div>
   <div id="dock">
     <button id="pickmode"></button>
@@ -1332,13 +1341,40 @@ function loadFirebase(){
 }
 const doc=()=>fb.firestore().collection('users').doc(user.uid);
 function cloudSave(){
- if(!fb||!user||!fb.firestore||PROF.uid!==user.uid)return;
- clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>{try{doc().set(JSON.parse(JSON.stringify(PROF))).catch(()=>{});}catch(e){}},1500);
+ if(!fb||!user||!fb.firestore||PROF.uid!==user.uid||!gotCloud||watched!==user.uid)return;
+ clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>{try{const out=JSON.parse(JSON.stringify(PROF));delete out.synced;PROF.synced={uid:user.uid,v:flat(out)};try{localStorage.setItem('nagi-profile',JSON.stringify(PROF));}catch(x){}doc().set(out).catch(()=>{});}catch(e){}},1500);
 }
 const num=v=>Number.isFinite(v)&&v>0?v:0;
+/* ---------- live sync: edits made in the Firebase console reach the game ---------- */
+const SYNC=['coins','gems','xp','rp','pop'];
+let watched=null,gotCloud=false,unwatch=null;
+const flat=o=>{const r={};for(const k of SYNC)r[k]=o[k];for(const k in (o.stats||{}))r['s.'+k]=o.stats[k];return r;};
+function applyCloud(c){
+ const now=flat(c),base=PROF.synced&&PROF.synced.uid===user.uid?PROF.synced.v:null;let changed=false;
+ for(const k in now){
+  const v=Number(now[k]);if(now[k]===undefined||now[k]===''||!Number.isFinite(v)||v<0)continue;
+  const stat=k.startsWith('s.'),o=stat?PROF.stats:PROF,n=stat?k.slice(2):k;if(stat&&!(n in o))continue;
+  const next=base&&k in base?(v!==Number(base[k])?v:o[n]):Math.max(+o[n]||0,v);
+  if(next!==o[n]){o[n]=next;changed=true;}
+ }
+ PROF.synced={uid:user.uid,v:now};return changed;
+}
+function watchCloud(){
+ if(!ubReady()){if(unwatch){unwatch();unwatch=null;}watched=null;gotCloud=false;return;}
+ if(watched===user.uid)return;
+ if(unwatch)unwatch();watched=user.uid;gotCloud=false;
+ unwatch=doc().onSnapshot(d=>{
+  if(d.metadata.hasPendingWrites||d.metadata.fromCache||!ubReady()||watched!==user.uid)return;
+  const first=!gotCloud,changed=d.exists&&applyCloud(d.data());gotCloud=true;
+  if(changed||first)keep();
+  if(changed&&!playing)drawMenu();
+ },()=>{watched=null;gotCloud=false;});
+}
+setInterval(watchCloud,3000);
+
 function mergeCloud(c){
  const sameAccount=PROF.uid===user.uid,guest=!PROF.uid;
- if(!guest&&!sameAccount){Object.assign(PROF,{coins:200,gems:10,xp:0,owned:[0,1,2],outfit:0,dayN:0,dayLast:'',chutes:[0],skins:[0],chute:0,skin:0,packs:[0],pack:0,ubSpent:0,ubTotal:0,claimed:[],name:'',id:newId(),friends:[],photo:'',dmg:0,wk:{},title:0,frame:0,rp:0,pop:0});Object.keys(PROF.stats).forEach(k=>PROF.stats[k]=0);}
+ if(!guest&&!sameAccount){Object.assign(PROF,{coins:200,gems:10,xp:0,owned:[0,1,2],outfit:0,dayN:0,dayLast:'',chutes:[0],skins:[0],chute:0,skin:0,packs:[0],pack:0,clan:'',ubSpent:0,ubTotal:0,claimed:[],name:'',id:newId(),friends:[],photo:'',dmg:0,wk:{},title:0,frame:0,rp:0,pop:0});Object.keys(PROF.stats).forEach(k=>PROF.stats[k]=0);}
  if(!c)return;
  ['coins','gems','xp','rp','pop'].forEach(k=>PROF[k]=Math.max(num(PROF[k]),num(c[k])));
  if(c.stats)Object.keys(PROF.stats).forEach(k=>PROF.stats[k]=Math.max(PROF.stats[k],num(c.stats[k])));
@@ -1350,6 +1386,7 @@ function mergeCloud(c){
  if(/^\d{10}$/.test(c.id))PROF.id=c.id;
  PROF.dmg=Math.max(num(PROF.dmg),num(c.dmg));if(c.wk&&typeof c.wk==='object')for(const id of Object.keys(GUNS).concat('fist')){const v=c.wk[id];if(v){const w=wk(id);w.k=Math.max(w.k,num(v.k));w.d=Math.max(w.d,num(v.d));}}
  ['title','frame','c3'].forEach(k=>{if(Number.isInteger(c[k]))PROF[k]=c[k];});
+ if(typeof c.clan==='string'&&!PROF.clan)PROF.clan=c.clan.slice(0,128);
  if(c.name)PROF.name=String(c.name).slice(0,14);
  if(Array.isArray(c.friends))c.friends.forEach(f=>{if(f&&/^\d{10}$/.test(f.id)&&!PROF.friends.some(x=>x.id===f.id))PROF.friends.push({id:f.id,name:String(f.name||'').slice(0,14),country:f.country});});
  if(CODES.includes(c.country))PROF.country=c.country;
@@ -1839,6 +1876,57 @@ function end(win,rank){
 }
 
 /* ---------- lobby ---------- */
+/* ---------- bottom menu, lobby shortcuts, clans ---------- */
+let moreOpen=false,clans=null,members=null,clanAt=0,clanBusy=false;
+const CLAN_COST=5000;
+const BOX_SVG='<svg viewBox="0 0 48 44" width="38" height="34"><path d="M4 16L24 6l20 10-20 10z" fill="#d9a441"/><path d="M4 16v18l20 9V26z" fill="#8a5a24"/><path d="M44 16v18l-20 9V26z" fill="#a96f2c"/><path d="M12 12l20 10v8l5-2.300v-8L17 9.500z" fill="#3a2a14"/><rect x="21" y="27" width="6" height="7" rx="1" fill="#ffd75e"/></svg>';
+function drawTabs(){
+ const list=moreOpen?[['set','الإعدادات','⚙️'],['sup','الدعم','🎧'],['rank','التصنيف','🏆'],['clan','الكلان','🛡️']]:[['store','المخزون','🎒'],['mis','المهام','📋'],['me','ملفي','👤']];
+ $('tabs').innerHTML='<button data-more="1" class="'+(moreOpen?'on':'')+'"><em>'+(moreOpen?'▶':'◀')+'</em>'+(moreOpen?'رجوع':'المزيد')+'</button>'+list.map(([v,n,e])=>'<button data-tab="'+v+'" class="'+(tab===v?'on':'')+'"><em>'+e+'</em>'+n+'</button>').join('');
+ $('short').innerHTML='<button data-short="events" class="'+(tab==='events'?'on':'')+'"><em>🎁</em>الفعالية'+(PROF.dayLast!==today()?'<s></s>':'')+'</button><button data-short="box" class="'+(tab==='box'?'on':'')+'">'+BOX_SVG+'الصناديق</button>';
+ $('short').classList.toggle('hidden',tab!=='play');
+ if(hero&&hero.pack)hero.pack.visible=tab==='store';
+}
+function openPage(v){
+ if(v==='set'||v==='sup'){openSet();const b=document.querySelectorAll('.stabs button')[v==='sup'?8:0];b&&b.click();return;}
+ tab=v;if(v==='clan')clanAt=0;drawMenu();
+}
+const clanRef=id=>fb.firestore().collection('clans').doc(id);
+const setClan=id=>{PROF.clan=id;keep();clanAt=0;members=null;drawMenu();};
+function loadClans(){
+ if(!ubReady()||Date.now()-clanAt<20000)return;clanAt=Date.now();
+ const done=()=>{if(tab==='clan')drawMenu();},fail=()=>{clans='err';done();};
+ fb.firestore().collection('clans').orderBy('ts','desc').limit(50).get().then(s=>{clans=s.docs.map(d=>Object.assign({},d.data(),{id:d.id}));done();}).catch(fail);
+ const id=PROF.clan;if(!id)return;
+ clanRef(id).get().then(d=>{if(!d.exists){if(PROF.clan===id){setClan('');}return;}return clanRef(id).collection('members').limit(60).get().then(s=>{const list=s.docs.map(x=>Object.assign({},x.data(),{id:x.id}));
+  if(!list.some(x=>x.id===user.uid)){if(PROF.clan===id)setClan('');return;}members={id,name:d.data().name,list};done();});}).catch(fail);
+}
+const meMember=()=>({name:myName().slice(0,14),rp:Math.floor(PROF.rp||0)});
+function clanHTML(){
+ const head='<h4>🛡️ الكلان</h4>';
+ if(!ubReady())return head+'<p>الكلان محتاج تدخل بحساب جوجل من «ملفي».</p>';
+ loadClans();
+ if(clans==='err')return head+'<p>الكلان مش شغال دلوقتي. قواعد Firestore لسه ما اتحدثتش، أو مفيش نت.</p>';
+ if(PROF.clan){
+  if(!members||members.id!==PROF.clan)return head+'<p>بيتحمّل…</p>';
+  const mine=PROF.clan===user.uid;
+  return head+'<h3>'+clean(members.name,16)+'</h3><p>الأعضاء: '+members.list.length+'</p>'+table(members.list.sort((a,b)=>(+b.rp||0)-(+a.rp||0)).map(x=>[clean(x.name,14)+(x.id===members.id?' 👑':''),(x.rp|0)+' نقطة']))+'<button class="buy" data-clan="leave">'+(mine?'امسح الكلان':'اخرج من الكلان')+'</button>';
+ }
+ return head+'<p>اعمل كلان بـ 🪙 '+CLAN_COST+' (معاك '+PROF.coins+')</p><p><input id="cname" maxlength="16" placeholder="اسم الكلان"></p><button class="buy" data-clan="make"'+(PROF.coins<CLAN_COST?' disabled':'')+'>اعمل كلان</button><h4>أو ادخل كلان</h4>'
+  +(!clans?'<p>بيتحمّل…</p>':!clans.length?'<p>لسه مفيش كلانات.</p>':clans.map(c=>'<div class="mis"><span><b>'+clean(c.name,16)+'</b><br>'+clean(c.ownerName,14)+' 👑</span><button data-clan="join" data-id="'+clean(c.id,128)+'">ادخل</button></div>').join(''));
+}
+async function clanAct(act,id){
+ if(!ubReady()||clanBusy)return;clanBusy=true;
+ try{
+  if(act==='make'){
+   const name=clean($('cname').value,16);
+   if(name.length<3){drawMenu('اسم الكلان لازم 3 حروف على الأقل');}
+   else if(PROF.coins>=CLAN_COST&&!PROF.clan){const uid=user.uid;await clanRef(uid).set({name,owner:uid,ownerName:myName().slice(0,14),ts:Date.now()});await clanRef(uid).collection('members').doc(uid).set(meMember());PROF.coins-=CLAN_COST;setClan(uid);}
+  }else if(act==='join'&&!PROF.clan){await clanRef(id).collection('members').doc(user.uid).set(meMember());setClan(id);}
+  else if(act==='leave'&&PROF.clan){const c=PROF.clan;if(c===user.uid){await clanRef(c).delete();}await clanRef(c).collection('members').doc(user.uid).delete();setClan('');}
+ }catch(e){drawMenu('ما نفعش. اتأكد من النت وقواعد Firestore.');}
+ clanBusy=false;
+}
 let tab='play';
 const hex=c=>'#'+c.toString(16).padStart(6,'0');
 const chips=(list,on,key)=>'<div class="chips">'+list.map(([v,n])=>'<button data-set="'+key+':'+v+'" class="'+(on===v?'on':'')+'">'+n+'</button>').join('')+'</div>';
@@ -1856,7 +1944,7 @@ function drawMenu(note){
  $('wallet').textContent=`🪙 ${PROF.coins}   💎 ${PROF.gems}   ${tierOf()}   ❤ ${PROF.pop||0}`;
  drawCard();drawFriends();
  $('pickmode').textContent='🗺️ '+(PROF.mode==='gun'?'الحلبة':MAPS.find(m=>m[0]===PROF.map)[1])+' • '+MODES.find(m=>m[0]===PROF.mode)[1]+' • '+(PROF.ranked===0||arenaMode(PROF.mode)?'غير مصنف':'مصنف');$('dock').classList.toggle('hidden',tab!=='play');if(hero){hero.gun.visible=tab==='me'||tab==='store';hero.gun.geometry=skinGeo(PROF.load[0]||'rifle',PROF.skin);}
- $('tabs').innerHTML=[['store','المخزون','🎒'],['box','الصناديق','📦'],['mis','المهام','📋'],['rank','التصنيف','🏆'],['daily','يومي','🎁'],['me','ملفي','👤']].map(([v,n,e])=>'<button data-tab="'+v+'" class="'+(tab===v?'on':'')+'"><em>'+e+'</em>'+n+(v==='daily'&&PROF.dayLast!==today()?'<s></s>':'')+'</button>').join('');
+ drawTabs();
  $('panel').classList.toggle('hidden',tab==='play');
  let h='';
  if(tab==='mode'){const rk=PROF.ranked!==0;h='<b>نوع الماتش</b>'+chips([['1','🏆 مصنف'],['0','🎮 غير مصنف']],rk?'1':'0','ranked')+'<b>الطور</b>'+chips(rk?MODES.filter(m=>!arenaMode(m[0])):MODES,PROF.mode,'mode')+(PROF.mode==='gun'?'<p>خريطة الحلبة: كل قتلة بسلاح جديد، وأول واحد يوصل 18 يكسب.</p>':'<b>الخريطة</b>'+chips(MAPS,PROF.map,'map'));}
@@ -1869,16 +1957,19 @@ function drawMenu(note){
  if(tab==='rank')h=rankHTML();
  if(tab==='mis')h=MISSIONS.map(([id,txt,k,goal,c,g])=>{const n=Math.min(goal,PROF.stats[k]),got=PROF.claimed.includes(id);return '<div class="mis"><span>'+txt+' ('+n+'/'+goal+')<br>'+(c?'🪙 '+c+(g?' 💎 '+g:''):'🏅 لقب')+'</span><button data-claim="'+id+'"'+(got||n<goal?' disabled':'')+'>'+(got?'اتاخدت':'استلم')+'</button></div>';}).join('');
  if(tab==='box')h=crateHTML();
- if(tab==='daily')h=dailyHTML();
+ if(tab==='events')h='<h4>🎉 الفعالية</h4>'+dailyHTML();
+ if(tab==='clan')h=clanHTML();
  $('page').innerHTML=(note?'<p style="color:var(--gold)"><b>'+note+'</b></p>':'')+h;
  if(note&&tab==='play')$('result').textContent=note;
  if(tab==='me'){const i=$('pname');if(i){i.value=PROF.name;i.oninput=()=>{PROF.name=i.value;keep();drawCard();};}const c=$('pcountry');if(c)c.onchange=()=>{PROF.country=c.value;keep();drawCard();};const m=$('page').querySelector&&$('page').querySelector('.mail');if(m)m.textContent=PROF.email||'';}
 }
+$('short').addEventListener('click',e=>{const b=e.target.closest('[data-short]');if(b){tab=b.dataset.short;drawMenu();}});
+$('page').addEventListener('click',e=>{const b=e.target.closest('[data-clan]');if(b&&!b.disabled)clanAct(b.dataset.clan,b.dataset.id);});
 $('pclose').onclick=()=>{tab='play';drawMenu();};
 $('pcard').onclick=()=>{tab='me';drawMenu();};
 $('pickmode').onclick=()=>{tab='mode';drawMenu();};
 
-$('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b){tab=b.dataset.tab;drawMenu();}});
+$('tabs').addEventListener('click',e=>{const m=e.target.closest('[data-more]');if(m){moreOpen=!moreOpen;drawMenu();return;}const b=e.target.closest('[data-tab]');if(b)openPage(b.dataset.tab);});
 $('page').addEventListener('click',e=>{const b=e.target.closest('[data-set],[data-claim],[data-box],[data-acc],[data-day]');if(!b)return;
  if(b.dataset.day)return claimDay();
  if(b.dataset.acc)return b.dataset.acc==='google'?googleSignIn():signOut();
@@ -2060,8 +2151,7 @@ function tag(m,name,title){
 let heroSprite=null;
 let heroDance=0;
 function heroName(){if(heroDance){const t=(heroDance-Date.now())/1000;if(t>0)danceArms(hero,t);else{heroDance=0;hero.arms.forEach(o=>o.rotation.set(0,0,0));}}const k=hero.g.uuid+myName()+myBadge();if(k===heroTag)return;heroTag=k;if(heroSprite)heroSprite.parent&&heroSprite.parent.remove(heroSprite);heroSprite=tag(hero,myName(),myBadge());}
-function lobbyPals(){const list=!playing&&net.room?(net.chars||[]).filter((c,i)=>i!==(net.host?0:(net.names||[]).lastIndexOf(myName()))).slice(0,3):[],names=!net.room&&!playing?['رفيق 1','رفيق 2','رفيق 3']:(net.names||[]).filter((n,i)=>i!==(net.host?0:(net.names||[]).lastIndexOf(myName()))),badges=(net.badges||[]).filter((b,i)=>i!==(net.host?0:(net.names||[]).lastIndexOf(myName()))),key=list.join()+names.join()+badges.join()+PROF.mode+!!net.room;
- if(!net.room&&!playing){const n={duo:1,squad:3,tdm:3}[PROF.mode]||0;for(let i=0;i<n;i++)list.push(PROF.look);}
+function lobbyPals(){const list=!playing&&net.room?(net.chars||[]).filter((c,i)=>i!==(net.host?0:(net.names||[]).lastIndexOf(myName()))).slice(0,3):[],names=(net.names||[]).filter((n,i)=>i!==(net.host?0:(net.names||[]).lastIndexOf(myName()))),badges=(net.badges||[]).filter((b,i)=>i!==(net.host?0:(net.names||[]).lastIndexOf(myName()))),key=list.join()+names.join()+badges.join()+PROF.mode+!!net.room;
  if(key===palKey)return;palKey=key;pals.forEach(p=>scene.remove(p.g));
  pals=list.map((c,i)=>{nextChar=c;const m=makeBody(0x3a5a8b);const w=innerWidth>innerHeight;m.g.position.set((w?[-1.9,1.9,-3.6]:[-1.15,1.15,0])[i],0,w||i<2?-.5:-3);m.g.rotation.y=Math.PI;m.helm.visible=m.vest.visible=m.gun.visible=false;tag(m,names[i]||'لاعب',badges[i]||'');return m;});}
 function makeHero(){if(hero){hero.g.traverse&&hero.g.traverse(o=>{if(o.own)o.geometry.dispose();});scene.remove(hero.g);}
@@ -2116,7 +2206,7 @@ let lobbySet=null,vic=null;
 function lobbyScene(){
  if(!lobbySet){lobbySet=new THREE.Group();
   mesh([C(5.2,.16,0x2b323a,0,-.09,0),C(4.4,.18,0x3a434d,0,-.08,0),C(1.25,.2,0xffc233,0,-.08,0),C(1.12,.22,0x454f5b,0,-.07,0),
-   B(1.6,1.1,1,0x59623a,-5,.55,-5),B(1.2,.8,.9,0x6b5a36,-3.9,.4,-5.6),B(1.6,1.1,1,0x59623a,5.2,.55,-5),B(1,1.9,1,0x3f4a55,3.9,.95,-6),
+   
    B(.14,4.2,.14,0x8d949c,-6,2.1,-6),B(1.6,.9,.06,0xc62828,-5.2,3.7,-6),B(.14,4.2,.14,0x8d949c,6,2.1,-6),B(1.6,.9,.06,0x1e66c8,5.2,3.7,-6)],lobbySet);
   const cup=trophyCup();cup.position.set(2.9,0,-2.8);lobbySet.add(cup);const st=statue();st.position.set(-3,0,-3);lobbySet.add(st);scene.add(lobbySet);}
  lobbySet.visible=!playing;
